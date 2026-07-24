@@ -1,0 +1,629 @@
+--[[
+	=========================================================
+	 FALAS DO LOKI - LocalScript
+	 Inspirado em Loki (Marvel)
+	 100% Client-Side | PC e Mobile | Chat Clássico e TextChatService
+	=========================================================
+
+	COMO USAR:
+	1. Coloque este script como um LocalScript dentro de StarterPlayerScripts.
+	2. Pronto. A interface é criada inteiramente por código.
+
+	ESTRUTURA DO CÓDIGO (procure pelos comentários "SEÇÃO"):
+	1. Serviços e variáveis
+	2. Configurações gerais (fácil de editar)
+	3. Lista de falas do Loki
+	4. Função de envio de mensagem (compatível com os 2 sistemas de chat)
+	5. Construção da interface (GUI)
+	6. Sistema de cooldown / anti-spam
+	7. Abrir/fechar menu com animação
+	8. Arrastar janela e botão flutuante
+	9. Inicialização
+--]]
+
+-- =========================================================
+-- SEÇÃO 1: SERVIÇOS E VARIÁVEIS
+-- =========================================================
+
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local TextChatService = game:GetService("TextChatService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local LocalPlayer = Players.LocalPlayer
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+
+-- =========================================================
+-- SEÇÃO 2: CONFIGURAÇÕES GERAIS (edite aqui se quiser)
+-- =========================================================
+
+local CONFIG = {
+	CooldownTime = 3, -- segundos de cooldown entre falas
+
+	-- Paleta de cores (tema Loki: verde, dourado, preto)
+	Colors = {
+		Background      = Color3.fromRGB(10, 12, 10),    -- preto
+		Panel           = Color3.fromRGB(16, 26, 18),     -- verde bem escuro
+		PanelSecondary  = Color3.fromRGB(22, 34, 24),
+		Gold            = Color3.fromRGB(212, 175, 55),   -- dourado
+		GoldDim         = Color3.fromRGB(150, 122, 45),
+		Green           = Color3.fromRGB(30, 110, 60),    -- verde Loki
+		GreenBright     = Color3.fromRGB(46, 158, 88),
+		TextPrimary     = Color3.fromRGB(240, 235, 215),
+		TextSecondary   = Color3.fromRGB(170, 165, 140),
+		Danger          = Color3.fromRGB(255, 90, 90),
+		ButtonIdle      = Color3.fromRGB(18, 24, 19),
+		ButtonHover     = Color3.fromRGB(27, 36, 28),
+	},
+
+	Font = Enum.Font.GothamBold,
+	FontRegular = Enum.Font.Gotham,
+}
+
+-- =========================================================
+-- SEÇÃO 3: LISTA DE FALAS DO LOKI
+-- =========================================================
+
+local LOKI_LINES = {
+	"Olhe para você.",
+	"Você realmente acha que pode me derrotar?",
+	"Eu sou o legítimo rei de Asgard.",
+	"Você me subestimou.",
+	"Sempre há um plano.",
+	"Então eu não sou seu filho?",
+	"Diga-me!",
+	"Você nunca poderia entender o que significa ser rei.",
+	"Chega! Já cansei de vocês dois.",
+	"A liberdade é a maior mentira da vida.",
+	"Ninguém é realmente mau. Ninguém é realmente bom.",
+	"Eu não gosto de ferir pessoas. Eu gosto de fazê-las acreditar que vou feri-las.",
+	"Glorioso propósito.",
+	"Você deve estar realmente desesperado para recorrer a mim.",
+	"Eu sou um deus, seu animal estúpido, e nunca serei derrotado por uma criatura como você.",
+	"O sol voltará a brilhar sobre nós, irmão.",
+	"Eu nunca quis o trono. Eu só queria ser igual a você.",
+	"A confiança é para os ingênuos. A traição é a única verdade.",
+	"Ajoelhem-se.",
+	"Eu sou Loki de Asgard. E estou destinado a um glorioso propósito.",
+}
+
+-- =========================================================
+-- SEÇÃO 4: ENVIO DE MENSAGEM (Chat Clássico OU TextChatService)
+-- =========================================================
+
+-- Detecta automaticamente qual sistema de chat o jogo está usando
+-- e envia a mensagem da forma correta, sem precisar configurar nada.
+local function SendChatMessage(message)
+	-- Tenta o sistema novo (TextChatService) primeiro
+	local success = pcall(function()
+		if TextChatService.ChatVersion == Enum.ChatVersion.TextChatService then
+			local generalChannel = TextChatService.TextChannels:FindFirstChild("RBXGeneral")
+			if generalChannel then
+				generalChannel:SendAsync(message)
+				return
+			end
+		end
+		error("TextChatService indisponível, tentando Chat Clássico")
+	end)
+
+	if success then return end
+
+	-- Fallback: Chat Clássico (LegacyChatService)
+	pcall(function()
+		local chatEvents = ReplicatedStorage:FindFirstChild("DefaultChatSystemChatEvents")
+		if chatEvents then
+			local sayMessageRequest = chatEvents:FindFirstChild("SayMessageRequest")
+			if sayMessageRequest then
+				sayMessageRequest:FireServer(message, "All")
+			end
+		end
+	end)
+end
+
+-- =========================================================
+-- SEÇÃO 5: CONSTRUÇÃO DA INTERFACE (GUI)
+-- =========================================================
+
+local ScreenGui, ToggleButton, MainFrame, TitleBar, ScrollFrame, StatusLabel
+
+local function CreateCorner(parent, radius)
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, radius or 10)
+	corner.Parent = parent
+	return corner
+end
+
+local function CreateStroke(parent, color, thickness, transparency)
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = color or CONFIG.Colors.Gold
+	stroke.Thickness = thickness or 1
+	stroke.Transparency = transparency or 0.4
+	stroke.Parent = parent
+	return stroke
+end
+
+local function CreateGradient(parent, colorSequence, rotation)
+	local gradient = Instance.new("UIGradient")
+	gradient.Color = colorSequence
+	gradient.Rotation = rotation or 90
+	gradient.Parent = parent
+	return gradient
+end
+
+-- Cria toda a estrutura da GUI
+local function BuildInterface()
+	-- ScreenGui raiz
+	ScreenGui = Instance.new("ScreenGui")
+	ScreenGui.Name = "FalasDoLoki"
+	ScreenGui.ResetOnSpawn = false
+	ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	ScreenGui.IgnoreGuiInset = true
+	ScreenGui.Parent = PlayerGui
+
+	-- ===== BOTÃO FLUTUANTE (capacete do Loki) =====
+	ToggleButton = Instance.new("ImageButton")
+	ToggleButton.Name = "ToggleButton"
+	ToggleButton.Size = UDim2.new(0, 58, 0, 58)
+	ToggleButton.Position = UDim2.new(1, -78, 0.5, -29)
+	ToggleButton.BackgroundColor3 = CONFIG.Colors.Panel
+	ToggleButton.AutoButtonColor = false
+	ToggleButton.Image = ""
+	ToggleButton.ZIndex = 10
+	ToggleButton.Parent = ScreenGui
+	CreateCorner(ToggleButton, 29)
+	CreateStroke(ToggleButton, CONFIG.Colors.Gold, 2, 0.1)
+	CreateGradient(ToggleButton, ColorSequence.new{
+		ColorSequenceKeypoint.new(0, CONFIG.Colors.PanelSecondary),
+		ColorSequenceKeypoint.new(1, CONFIG.Colors.Background),
+	}, 90)
+
+	-- Ícone estilizado do capacete (chifres dourados + rosto verde) feito com texto/emoji,
+	-- fácil de trocar por um ImageLabel com asset próprio se desejar.
+	local toggleIcon = Instance.new("TextLabel")
+	toggleIcon.Name = "Icon"
+	toggleIcon.Size = UDim2.new(1, 0, 1, 0)
+	toggleIcon.BackgroundTransparency = 1
+	toggleIcon.Text = "👑"
+	toggleIcon.TextScaled = true
+	toggleIcon.Font = CONFIG.Font
+	toggleIcon.TextColor3 = CONFIG.Colors.Gold
+	toggleIcon.Parent = ToggleButton
+
+	-- Efeito de brilho pulsante no botão flutuante
+	task.spawn(function()
+		while ToggleButton and ToggleButton.Parent do
+			local stroke = ToggleButton:FindFirstChildOfClass("UIStroke")
+			if stroke then
+				TweenService:Create(stroke, TweenInfo.new(1.2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), {Transparency = 0.7}):Play()
+				task.wait(1.2)
+				TweenService:Create(stroke, TweenInfo.new(1.2, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), {Transparency = 0.1}):Play()
+				task.wait(1.2)
+			else
+				task.wait(1)
+			end
+		end
+	end)
+
+	-- ===== PAINEL PRINCIPAL =====
+	MainFrame = Instance.new("Frame")
+	MainFrame.Name = "MainFrame"
+	MainFrame.Size = UDim2.new(0, 340, 0, 460)
+	MainFrame.Position = UDim2.new(1, -410, 0.5, -230)
+	MainFrame.BackgroundColor3 = CONFIG.Colors.Background
+	MainFrame.ClipsDescendants = true
+	MainFrame.Visible = false
+	MainFrame.ZIndex = 5
+	MainFrame.Parent = ScreenGui
+	CreateCorner(MainFrame, 14)
+	CreateStroke(MainFrame, CONFIG.Colors.Gold, 1.5, 0.3)
+
+	-- Gradiente de fundo (verde escuro -> preto), toque de dourado na borda
+	CreateGradient(MainFrame, ColorSequence.new{
+		ColorSequenceKeypoint.new(0, CONFIG.Colors.PanelSecondary),
+		ColorSequenceKeypoint.new(0.5, CONFIG.Colors.Panel),
+		ColorSequenceKeypoint.new(1, CONFIG.Colors.Background),
+	}, 90)
+
+	-- ===== BARRA DE TÍTULO (arrastável) =====
+	TitleBar = Instance.new("Frame")
+	TitleBar.Name = "TitleBar"
+	TitleBar.Size = UDim2.new(1, 0, 0, 46)
+	TitleBar.BackgroundColor3 = CONFIG.Colors.Panel
+	TitleBar.ZIndex = 6
+	TitleBar.Parent = MainFrame
+	CreateCorner(TitleBar, 14)
+
+	-- Corrige o corner para não arredondar a parte de baixo da barra
+	local titleFix = Instance.new("Frame")
+	titleFix.Size = UDim2.new(1, 0, 0, 14)
+	titleFix.Position = UDim2.new(0, 0, 1, -14)
+	titleFix.BackgroundColor3 = CONFIG.Colors.Panel
+	titleFix.BorderSizePixel = 0
+	titleFix.ZIndex = 6
+	titleFix.Parent = TitleBar
+
+	-- Linha dourada fina embaixo do título (detalhe estilo Asgard)
+	local goldLine = Instance.new("Frame")
+	goldLine.Size = UDim2.new(1, 0, 0, 2)
+	goldLine.Position = UDim2.new(0, 0, 1, -2)
+	goldLine.BackgroundColor3 = CONFIG.Colors.Gold
+	goldLine.BorderSizePixel = 0
+	goldLine.ZIndex = 7
+	goldLine.Parent = TitleBar
+
+	-- Ícone do capacete no topo da barra de título
+	local titleIcon = Instance.new("TextLabel")
+	titleIcon.Size = UDim2.new(0, 30, 1, 0)
+	titleIcon.Position = UDim2.new(0, 12, 0, 0)
+	titleIcon.BackgroundTransparency = 1
+	titleIcon.Text = "👑"
+	titleIcon.TextScaled = true
+	titleIcon.Font = CONFIG.Font
+	titleIcon.ZIndex = 7
+	titleIcon.Parent = TitleBar
+
+	local titleLabel = Instance.new("TextLabel")
+	titleLabel.Name = "Title"
+	titleLabel.Size = UDim2.new(1, -90, 1, 0)
+	titleLabel.Position = UDim2.new(0, 46, 0, 0)
+	titleLabel.BackgroundTransparency = 1
+	titleLabel.Text = "FALAS DO LOKI"
+	titleLabel.Font = CONFIG.Font
+	titleLabel.TextSize = 15
+	titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+	titleLabel.TextColor3 = CONFIG.Colors.Gold
+	titleLabel.ZIndex = 7
+	titleLabel.Parent = TitleBar
+
+	local closeButton = Instance.new("TextButton")
+	closeButton.Name = "CloseButton"
+	closeButton.Size = UDim2.new(0, 30, 0, 30)
+	closeButton.Position = UDim2.new(1, -40, 0.5, -15)
+	closeButton.BackgroundColor3 = CONFIG.Colors.ButtonIdle
+	closeButton.Text = "✕"
+	closeButton.TextColor3 = CONFIG.Colors.TextPrimary
+	closeButton.Font = CONFIG.Font
+	closeButton.TextSize = 14
+	closeButton.AutoButtonColor = false
+	closeButton.ZIndex = 7
+	closeButton.Parent = TitleBar
+	CreateCorner(closeButton, 8)
+
+	-- ===== LISTA DE FALAS (SCROLL) =====
+	ScrollFrame = Instance.new("ScrollingFrame")
+	ScrollFrame.Name = "LinesScroll"
+	ScrollFrame.Size = UDim2.new(1, -24, 1, -110)
+	ScrollFrame.Position = UDim2.new(0, 12, 0, 58)
+	ScrollFrame.BackgroundTransparency = 1
+	ScrollFrame.BorderSizePixel = 0
+
+	-- Barra de rolagem fina e moderna, na cor dourada
+	ScrollFrame.ScrollBarThickness = 4
+	ScrollFrame.ScrollBarImageColor3 = CONFIG.Colors.Gold
+	ScrollFrame.ScrollBarImageTransparency = 0.2
+
+	-- Rolagem suave (funciona com roda do mouse no PC e toque/arrastar no celular)
+	ScrollFrame.ScrollingDirection = Enum.ScrollingDirection.Y
+	ScrollFrame.ElasticBehavior = Enum.ElasticBehavior.WhenScrollable
+	ScrollFrame.ScrollingEnabled = true
+
+	-- CanvasSize automático baseado no conteúdo
+	ScrollFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
+	ScrollFrame.AutomaticCanvasSize = Enum.AutomaticSize.Y
+
+	ScrollFrame.ZIndex = 6
+	ScrollFrame.Parent = MainFrame
+
+	local listLayout = Instance.new("UIListLayout")
+	listLayout.Padding = UDim.new(0, 8)
+	listLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	listLayout.Parent = ScrollFrame
+
+	local listPadding = Instance.new("UIPadding")
+	listPadding.PaddingTop = UDim.new(0, 4)
+	listPadding.PaddingBottom = UDim.new(0, 4)
+	listPadding.Parent = ScrollFrame
+
+	-- ===== BARRA DE STATUS (rodapé) =====
+	StatusLabel = Instance.new("TextLabel")
+	StatusLabel.Name = "StatusLabel"
+	StatusLabel.Size = UDim2.new(1, -24, 0, 34)
+	StatusLabel.Position = UDim2.new(0, 12, 1, -42)
+	StatusLabel.BackgroundTransparency = 1
+	StatusLabel.Text = "Pronto para falar."
+	StatusLabel.Font = CONFIG.FontRegular
+	StatusLabel.TextSize = 13
+	StatusLabel.TextColor3 = CONFIG.Colors.TextSecondary
+	StatusLabel.TextXAlignment = Enum.TextXAlignment.Left
+	StatusLabel.ZIndex = 6
+	StatusLabel.Parent = MainFrame
+
+	return closeButton
+end
+
+-- Cria um botão de fala individual dentro do scroll
+local function CreateLineButton(lineText, layoutOrder)
+	local button = Instance.new("TextButton")
+	button.Name = "Line_" .. layoutOrder
+	button.Size = UDim2.new(1, 0, 0, 0)
+	button.AutomaticSize = Enum.AutomaticSize.Y
+	button.BackgroundColor3 = CONFIG.Colors.ButtonIdle
+	button.AutoButtonColor = false
+	button.Text = ""
+	button.LayoutOrder = layoutOrder
+	button.ZIndex = 6
+	CreateCorner(button, 10)
+	local stroke = CreateStroke(button, CONFIG.Colors.GoldDim, 1, 0.6)
+
+	-- Pequena barra verde lateral (detalhe estético)
+	local sideBar = Instance.new("Frame")
+	sideBar.Size = UDim2.new(0, 4, 1, -12)
+	sideBar.Position = UDim2.new(0, 6, 0.5, 0)
+	sideBar.AnchorPoint = Vector2.new(0, 0.5)
+	sideBar.BackgroundColor3 = CONFIG.Colors.GreenBright
+	sideBar.BorderSizePixel = 0
+	sideBar.ZIndex = 7
+	CreateCorner(sideBar, 2)
+	sideBar.Parent = button
+
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.new(1, -80, 1, 0)
+	label.Position = UDim2.new(0, 22, 0, 0)
+	label.BackgroundTransparency = 1
+	label.Text = "\"" .. lineText .. "\""
+	label.Font = CONFIG.FontRegular
+	label.TextSize = 14
+	label.TextColor3 = CONFIG.Colors.TextPrimary
+	label.TextXAlignment = Enum.TextXAlignment.Left
+	label.TextYAlignment = Enum.TextYAlignment.Center
+	label.TextWrapped = true
+	label.AutomaticSize = Enum.AutomaticSize.Y
+	label.ZIndex = 7
+	label.Parent = button
+
+	local padding = Instance.new("UIPadding")
+	padding.PaddingTop = UDim.new(0, 12)
+	padding.PaddingBottom = UDim.new(0, 12)
+	padding.Parent = button
+
+	-- Selo de cooldown (número regressivo)
+	local cooldownLabel = Instance.new("TextLabel")
+	cooldownLabel.Name = "CooldownLabel"
+	cooldownLabel.Size = UDim2.new(0, 36, 0, 36)
+	cooldownLabel.Position = UDim2.new(1, -46, 0, 8)
+	cooldownLabel.BackgroundTransparency = 1
+	cooldownLabel.Text = ""
+	cooldownLabel.Font = CONFIG.Font
+	cooldownLabel.TextSize = 18
+	cooldownLabel.TextColor3 = CONFIG.Colors.Danger
+	cooldownLabel.ZIndex = 7
+	cooldownLabel.Parent = button
+
+	-- Hover (PC); no celular o toque já ativa o clique direto
+	button.MouseEnter:Connect(function()
+		if button:GetAttribute("Locked") then return end
+		TweenService:Create(button, TweenInfo.new(0.15), {BackgroundColor3 = CONFIG.Colors.ButtonHover}):Play()
+	end)
+	button.MouseLeave:Connect(function()
+		if button:GetAttribute("Locked") then return end
+		TweenService:Create(button, TweenInfo.new(0.15), {BackgroundColor3 = CONFIG.Colors.ButtonIdle}):Play()
+	end)
+
+	button.Parent = ScrollFrame
+	return button, cooldownLabel, stroke
+end
+
+-- =========================================================
+-- SEÇÃO 6: SISTEMA DE COOLDOWN / ANTI-SPAM
+-- =========================================================
+
+local isOnGlobalCooldown = false
+
+-- Bloqueia todos os botões e mostra a contagem regressiva neles
+local function StartCooldown(buttonsData)
+	isOnGlobalCooldown = true
+
+	for _, data in ipairs(buttonsData) do
+		local button = data.Button
+		button:SetAttribute("Locked", true)
+		TweenService:Create(button, TweenInfo.new(0.15), {BackgroundColor3 = CONFIG.Colors.Panel}):Play()
+		data.Stroke.Color = CONFIG.Colors.Danger
+	end
+
+	task.spawn(function()
+		for i = CONFIG.CooldownTime, 1, -1 do
+			StatusLabel.Text = "⏳ Aguarde " .. i .. "s para falar novamente..."
+			for _, data in ipairs(buttonsData) do
+				data.CooldownLabel.Text = tostring(i)
+			end
+			task.wait(1)
+		end
+
+		-- Libera tudo novamente
+		for _, data in ipairs(buttonsData) do
+			local button = data.Button
+			button:SetAttribute("Locked", false)
+			data.CooldownLabel.Text = ""
+			data.Stroke.Color = CONFIG.Colors.GoldDim
+			TweenService:Create(button, TweenInfo.new(0.15), {BackgroundColor3 = CONFIG.Colors.ButtonIdle}):Play()
+		end
+
+		StatusLabel.Text = "Pronto para falar."
+		isOnGlobalCooldown = false
+	end)
+end
+
+-- =========================================================
+-- SEÇÃO 7: LÓGICA DE ENVIO DA FALA
+-- =========================================================
+
+local function HandleLineClick(lineText, allButtonsData)
+	if isOnGlobalCooldown then return end
+
+	SendChatMessage(lineText)
+
+	StatusLabel.TextColor3 = CONFIG.Colors.TextSecondary
+	StatusLabel.Text = "✅ Fala enviada!"
+
+	StartCooldown(allButtonsData)
+end
+
+-- =========================================================
+-- SEÇÃO 8: ABRIR / FECHAR MENU (com animação)
+-- =========================================================
+
+local menuOpen = false
+
+local function OpenMenu()
+	if menuOpen then return end
+	menuOpen = true
+	MainFrame.Visible = true
+	MainFrame.Size = UDim2.new(0, 340, 0, 0)
+	MainFrame.BackgroundTransparency = 1
+
+	TweenService:Create(MainFrame, TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+		Size = UDim2.new(0, 340, 0, 460),
+		BackgroundTransparency = 0,
+	}):Play()
+end
+
+local function CloseMenu()
+	if not menuOpen then return end
+	menuOpen = false
+
+	local tween = TweenService:Create(MainFrame, TweenInfo.new(0.25, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+		Size = UDim2.new(0, 340, 0, 0),
+		BackgroundTransparency = 1,
+	})
+	tween:Play()
+	tween.Completed:Connect(function()
+		if not menuOpen then
+			MainFrame.Visible = false
+		end
+	end)
+end
+
+local function ToggleMenu()
+	if menuOpen then
+		CloseMenu()
+	else
+		OpenMenu()
+	end
+end
+
+-- =========================================================
+-- SEÇÃO 9: ARRASTAR JANELA E BOTÃO FLUTUANTE (PC e Mobile)
+-- =========================================================
+
+local function MakeDraggable(frame, dragHandle)
+	local dragging = false
+	local dragStart, startPos
+	local dragInput
+
+	dragHandle.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			dragStart = input.Position
+			startPos = frame.Position
+
+			input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then
+					dragging = false
+				end
+			end)
+		end
+	end)
+
+	dragHandle.InputChanged:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+			dragInput = input
+		end
+	end)
+
+	UserInputService.InputChanged:Connect(function(input)
+		if input == dragInput and dragging then
+			local delta = input.Position - dragStart
+			frame.Position = UDim2.new(
+				startPos.X.Scale, startPos.X.Offset + delta.X,
+				startPos.Y.Scale, startPos.Y.Offset + delta.Y
+			)
+		end
+	end)
+end
+
+-- Também permite arrastar o próprio botão flutuante, e clicar nele para abrir/fechar
+local function MakeToggleButtonDraggable(button)
+	local dragging = false
+	local dragStart, startPos
+	local dragInput
+	local moved = false
+
+	button.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			moved = false
+			dragStart = input.Position
+			startPos = button.Position
+
+			input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then
+					dragging = false
+					if not moved then
+						ToggleMenu()
+					end
+				end
+			end)
+		end
+	end)
+
+	button.InputChanged:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+			dragInput = input
+		end
+	end)
+
+	UserInputService.InputChanged:Connect(function(input)
+		if input == dragInput and dragging then
+			local delta = input.Position - dragStart
+			if delta.Magnitude > 6 then
+				moved = true
+			end
+			button.Position = UDim2.new(
+				startPos.X.Scale, startPos.X.Offset + delta.X,
+				startPos.Y.Scale, startPos.Y.Offset + delta.Y
+			)
+		end
+	end)
+end
+
+-- =========================================================
+-- SEÇÃO 10: INICIALIZAÇÃO
+-- =========================================================
+
+local function Init()
+	local closeButton = BuildInterface()
+
+	-- Cria todos os botões de fala a partir da lista LOKI_LINES
+	local allButtonsData = {}
+	for index, lineText in ipairs(LOKI_LINES) do
+		local button, cooldownLabel, stroke = CreateLineButton(lineText, index)
+		local data = {
+			Button = button,
+			CooldownLabel = cooldownLabel,
+			Stroke = stroke,
+		}
+		table.insert(allButtonsData, data)
+
+		button.MouseButton1Click:Connect(function()
+			HandleLineClick(lineText, allButtonsData)
+		end)
+	end
+
+	-- Conecta abrir/fechar
+	closeButton.MouseButton1Click:Connect(CloseMenu)
+	MakeToggleButtonDraggable(ToggleButton)
+	MakeDraggable(MainFrame, TitleBar)
+end
+
+Init()
